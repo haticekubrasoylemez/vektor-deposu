@@ -26,9 +26,6 @@ const (
 
 var _ Depo = (*DiskDepo)(nil)
 
-// Yarım kaydın kesilip kurtarılması 2. haftanın işidir.
-var errBozuk = errors.New("yarim veya bozuk kayit")
-
 type konum struct {
 	ofset   int64 // metnin metin.dat içindeki yeri
 	uzunluk int
@@ -65,8 +62,8 @@ func AcDiskDepo(klasor string) (*DiskDepo, error) {
 	return d, nil
 }
 
-// yukle: dosyaları okuyup hangi id'lerin kayıtlı olduğunu öğrenir
-// (yeniden başlatmadan sonra da idempotentlik için).
+// yukle: açılışta kill -9 sonrası kurtarma yapar.
+// Bozuk/yarım kuyruğu ftruncate ile keser, iki dosyada da bulunan kayıtları yükler.
 func (d *DiskDepo) yukle() error {
 	// Yeni oluşturulan dosyaların adları da kalıcı olsun.
 	k, err := os.Open(d.klasor)
@@ -79,42 +76,64 @@ func (d *DiskDepo) yukle() error {
 	}
 
 	le := binary.LittleEndian
+
+	// 1. metin.dat: baştan oku, CRC32 doğrula, yarım/bozuk kuyruğu ftruncate ile kes.
 	m, err := io.ReadAll(d.metin)
 	if err != nil {
 		return err
 	}
 	metinler := map[uint64]konum{}
-	for i := 0; i < len(m); {
-		if len(m)-i < metinBaslik {
-			return errBozuk
+	gecerliMetin := 0
+	for gecerliMetin < len(m) {
+		if len(m)-gecerliMetin < metinBaslik {
+			break // sondaki başlık yarım kalmış
 		}
-		n := int(le.Uint32(m[i+8:]))
-		if n > len(m)-i-metinBaslik {
-			return errBozuk
+		n := int(le.Uint32(m[gecerliMetin+8:]))
+		if n > len(m)-gecerliMetin-metinBaslik {
+			break // sondaki metin yarım kalmış
 		}
-		son := i + metinBaslik + n
-		if crc32.ChecksumIEEE(m[i+metinBaslik:son]) != le.Uint32(m[i+12:]) {
-			return errBozuk
+		son := gecerliMetin + metinBaslik + n
+		if crc32.ChecksumIEEE(m[gecerliMetin+metinBaslik:son]) != le.Uint32(m[gecerliMetin+12:]) {
+			break // CRC tutmuyor, kayıt bozuk
 		}
-		metinler[le.Uint64(m[i:])] = konum{int64(i + metinBaslik), n}
-		i = son
+		id := le.Uint64(m[gecerliMetin:])
+		metinler[id] = konum{int64(gecerliMetin + metinBaslik), n}
+		gecerliMetin = son
 	}
-	d.metinSon = int64(len(m))
+	if int64(gecerliMetin) < int64(len(m)) {
+		if err := d.metin.Truncate(int64(gecerliMetin)); err != nil {
+			return err
+		}
+		if err := d.metin.Sync(); err != nil {
+			return err
+		}
+	}
+	d.metinSon = int64(gecerliMetin)
 
+	// 2. vektor.dat: boyut 1544'ün katı değilse yarım kuyruğu kes.
 	v, err := io.ReadAll(d.vektor)
 	if err != nil {
 		return err
 	}
-	if len(v)%vektorKayit != 0 {
-		return errBozuk
-	}
-	for j := 0; j < len(v); j += vektorKayit {
+	gecerliVektor := (len(v) / vektorKayit) * vektorKayit
+
+	// metin.dat'ta olmayan bir id varsa ondan sonrasını da kes (tutarlılık için).
+	for j := 0; j < gecerliVektor; j += vektorKayit {
 		id := le.Uint64(v[j:])
 		yer, ok := metinler[id]
 		if !ok {
-			return errBozuk
+			gecerliVektor = j
+			break
 		}
 		d.kayitli[id] = yer
+	}
+	if int64(gecerliVektor) < int64(len(v)) {
+		if err := d.vektor.Truncate(int64(gecerliVektor)); err != nil {
+			return err
+		}
+		if err := d.vektor.Sync(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
