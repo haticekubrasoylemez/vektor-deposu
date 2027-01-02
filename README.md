@@ -287,3 +287,17 @@ protoc --go_out=. --go_opt=module=vektordeposu --go-grpc_out=. --go-grpc_opt=mod
 ```
 
 Değişikliğin gerekçesi README'nize yazılmalıdır.
+
+
+## Grup Notları ve Yapılan Değişiklikler (3. Üye)
+
+- **Ayarlar:** `.env` içinde `DEPO=disk`, `kume.conf` içinde `YERLESIM=shard` ve `KOPYA=2` kullanılmaktadır. Ölçüm ve çökme testlerinde `EMBEDDER=sahte-embedder` ayarlanmalıdır.
+- **`koordinator/yerlesim.go`:** `katalog.log` için `fsync` ile kalıcılık, çökme sonrası kurtarma ve eşzamanlı `ADD` koruması eklendi.
+- **Çökme testi (`scripts/cokme-testi.sh`):** T2 (1 düğüm `kill -9` sonrası `GET` ve 20 `ASK`) ve T3 (yük altında `kill -9` ve yeniden başlatma) senaryolarını otomatik çalıştırıp `GECTI`/`KALDI` basacak şekilde yazıldı.
+
+```bash
+bash scripts/cokme-testi.sh
+## Grup Notlari (3. Uye)
+- Ayarlar: DEPO=disk, YERLESIM=shard, KOPYA=2 (olcumlerde EMBEDDER=sahte-embedder).
+- koordinator/yerlesim.go: katalog.log icin fsync, kurtarma ve eszamanli ADD korumasi eklendi.
+- Cokme testi: bash scripts/cokme-testi.sh (T2 ve T3 senaryolari).
